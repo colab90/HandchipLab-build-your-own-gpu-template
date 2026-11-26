@@ -1,0 +1,37 @@
+name: RTL CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install simulation dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git iverilog jq openssl verilator
+
+      - name: Check out repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Verify RTL
+        env:
+          STUDENT_ID: ${{ vars.STUDENT_ID }}
+          HANDCHIPLAB_CALLBACK_URL: ${{ vars.HANDCHIPLAB_CALLBACK_URL }}
+          HANDCHIPLAB_CALLBACK_SECRET: ${{ secrets.HANDCHIPLAB_CALLBACK_SECRET }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/ci.sh

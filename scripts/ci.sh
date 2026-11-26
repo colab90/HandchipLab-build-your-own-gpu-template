@@ -2,18 +2,37 @@
 
 set -euo pipefail
 
-: "${HANDCHIPLAB_CALLBACK_SECRET:?CI callback secret is not configured}"
-: "${HANDCHIPLAB_CALLBACK_URL:?CI callback URL is not configured}"
-: "${REPOSITORY_ID:?Repository ID is required}"
-: "${COMMIT_SHA:?Commit SHA is required}"
-: "${RUN_ID:?Run ID is required}"
-: "${LOG_URL:?Actions log URL is required}"
-run_attempt=${RUN_ATTEMPT:-1}
+callback_enabled=false
+if [[ -n "${HANDCHIPLAB_CALLBACK_URL:-}" || -n "${HANDCHIPLAB_CALLBACK_SECRET:-}" ]]; then
+    : "${HANDCHIPLAB_CALLBACK_SECRET:?CI callback secret is not configured}"
+    : "${HANDCHIPLAB_CALLBACK_URL:?CI callback URL is not configured}"
+    : "${REPOSITORY_ID:?Repository ID is required}"
+    : "${COMMIT_SHA:?Commit SHA is required}"
+    : "${RUN_ID:?Run ID is required}"
+    : "${LOG_URL:?Actions log URL is required}"
+    callback_enabled=true
+fi
+
+if [[ ! -f .handchiplab/lesson ]]; then
+    if [[ "$callback_enabled" == true ]]; then
+        printf 'CI callbacks require .handchiplab/lesson.\n' >&2
+        exit 1
+    fi
+    printf 'No lesson configured; checking RTL compilation only.\n'
+    exec iverilog -g2012 -tnull rtl/*.sv
+fi
+
 lesson=$(tr -d '[:space:]' < .handchiplab/lesson)
 case "$lesson" in
     lesson-01|lesson-02) ;;
     *) printf 'Invalid lesson: %s\n' "$lesson" >&2; exit 1 ;;
 esac
+simulation=(timeout --kill-after=10s 10m make sim "LESSON=$lesson")
+if [[ "$callback_enabled" == false ]]; then
+    exec "${simulation[@]}"
+fi
+
+run_attempt=${RUN_ATTEMPT:-1}
 log_file=$(mktemp)
 response_file=$(mktemp)
 trap 'rm -f "$log_file" "$response_file"' EXIT
@@ -37,7 +56,7 @@ report() {
         if http_status=$(curl --silent --show-error \
             --connect-timeout 5 --max-time 15 \
             --output "$response_file" --write-out '%{http_code}' \
-            --request POST "$HANDCHIPLAB_CALLBACK_URL" \
+            --request POST --url "$HANDCHIPLAB_CALLBACK_URL" \
             --header "Content-Type: application/json" \
             --header "X-HandchipLab-Timestamp: $timestamp" \
             --header "X-HandchipLab-Signature: sha256=$signature" \
@@ -59,7 +78,7 @@ report RUNNING 'GitHub Actions is running the simulation.' || true
 trap 'report FAILED "GitHub Actions was interrupted; open the full log and rerun verification." || true; exit 1' INT TERM
 
 set +e
-timeout --kill-after=10s 10m make sim LESSON="$lesson" 2>&1 | tee "$log_file"
+"${simulation[@]}" 2>&1 | tee "$log_file"
 test_status=${PIPESTATUS[0]}
 set -e
 
